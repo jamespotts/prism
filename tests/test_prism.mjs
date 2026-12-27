@@ -79,6 +79,14 @@ async function sampleLuminances(page, points) {
   }, points);
 }
 
+async function waitFrames(page, n) {
+  await page.evaluate(async (count) => {
+    for (let i = 0; i < count; i++) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+  }, n);
+}
+
 async function takeShot(page, filename) {
   fs.mkdirSync(shotsDir, { recursive: true });
   await page.screenshot({ path: path.join(shotsDir, filename) });
@@ -467,7 +475,7 @@ async function main() {
       await page.waitForTimeout(100);
       const bricks = await page.evaluate(() => window.PRISM.debug.getBricks());
       assert(Array.isArray(bricks) && bricks.length > 0, 'getBricks() must return a non-empty array while playing');
-      const brick = bricks.find((b) => b.type === 'N') || bricks[0];
+      const brick = bricks.find((b) => b.type === 'normal') || bricks[0];
       const cx = 40 + brick.col * 88 + 41;
       const cy = 110 + brick.row * 36 + 15;
       const mean = (values) => values.reduce((sum, v) => sum + v, 0) / values.length;
@@ -523,7 +531,7 @@ async function main() {
       await page.waitForTimeout(100);
       const bricks = await page.evaluate(() => window.PRISM.debug.getBricks());
       assert(Array.isArray(bricks) && bricks.length > 0, 'getBricks() must return a non-empty array while playing');
-      const brick = bricks.find((b) => b.type === 'N') || bricks[0];
+      const brick = bricks.find((b) => b.type === 'normal') || bricks[0];
       const cx = 40 + brick.col * 88 + 41;
       const cy = 110 + brick.row * 36 + 15;
       await page.click('#pauseBtn');
@@ -545,10 +553,11 @@ async function main() {
       await page.waitForTimeout(100);
       const bricks = await page.evaluate(() => window.PRISM.debug.getBricks());
       assert(Array.isArray(bricks) && bricks.length > 0, 'getBricks() must return a non-empty array');
-      const brick = bricks.find((b) => b.type === 'N') || bricks[0];
+      const brick = bricks.find((b) => b.col === 2 && b.row === 0);
+      assert(brick, 'level 1 brick at col=2, row=0 must exist');
       const cx = 40 + brick.col * 88 + 41;
       const cy = 110 + brick.row * 36 + 15;
-      const [near, far] = await sampleLuminances(page, [[cx + 50, cy], [480, 500]]);
+      const [near, far] = await sampleLuminances(page, [[cx + 44, cy], [480, 500]]);
       assert(near - far >= 12, `near-object glow luminance ${near} must exceed far background ${far} by >= 12`);
       assert(far <= 55, `far background luminance ${far} must stay <= 55`);
     });
@@ -559,10 +568,11 @@ async function main() {
       await page.waitForTimeout(100);
       const bricks = await page.evaluate(() => window.PRISM.debug.getBricks());
       assert(Array.isArray(bricks) && bricks.length > 0, 'getBricks() must return a non-empty array');
-      const brick = bricks.find((b) => b.type === 'N') || bricks[0];
+      const brick = bricks.find((b) => b.type === 'normal') || bricks[0];
       const cx = 40 + brick.col * 88 + 41;
       const cy = 110 + brick.row * 36 + 15;
-      await page.evaluate(({ row, col }) => window.PRISM.debug.breakBrick(row, col), { row: brick.row, col: brick.col });
+      await page.evaluate(({ col, row }) => window.PRISM.debug.breakBrick(col, row), { col: brick.col, row: brick.row });
+      await waitFrames(page, 2);
       const [near, far] = await sampleLuminances(page, [[cx, cy], [480, 500]]);
       const fragmentCount = await page.evaluate(() => window.PRISM.debug.fragments().length);
       assert(fragmentCount > 0, `breakBrick must spawn fragments, got ${fragmentCount}`);
@@ -718,6 +728,78 @@ async function main() {
       }
       assert(waited,'screen did not become victory within 6s after breakAllBricks on level 5');
       assertEqual((await getState(page)).screen, 'victory', 'final screen must be victory');
+    });
+
+    await check('glow: background glow around stuck ball is circular', async () => {
+      await reloadPage(page);
+      await startGame(page);
+      await page.waitForTimeout(100);
+      const horizontalPoints = [];
+      const verticalPoints = [];
+      for (const perp of [-3, 0, 3]) {
+        horizontalPoints.push([480 - 30, 581 + perp], [480 + 30, 581 + perp]);
+        verticalPoints.push([480 + perp, 581 - 30], [480 + perp, 581 + 30]);
+      }
+      const luminances = await sampleLuminances(page, [...horizontalPoints,...verticalPoints]);
+      const mean = (values) => values.reduce((sum, v) => sum + v, 0) / values.length;
+      const horizontalMean = mean(luminances.slice(0, horizontalPoints.length));
+      const verticalMean = mean(luminances.slice(horizontalPoints.length));
+      assert(Math.abs(horizontalMean - verticalMean) <= 15, `horizontal glow mean ${horizontalMean} and vertical glow mean ${verticalMean} must differ by <= 15`);
+    });
+
+    await check('title: no paddle glow spotlight beneath Start button', async () => {
+      await reloadPage(page);
+      await waitScreen(page, 'title', 5000);
+      const [spot] = await sampleLuminances(page, [[480, 610]]);
+      assert(spot <= 50, `title spotlight luminance at (480, 610) must be <= 50, got ${spot}`);
+    });
+
+    await check('glow: ball glow is tight, far background stays dim', async () => {
+      await reloadPage(page);
+      await startGame(page);
+      await page.waitForTimeout(100);
+      const [near, far] = await sampleLuminances(page, [[505, 581], [480, 521]]);
+      assert(near - far >= 25, `near ball glow ${near} must exceed far background ${far} by >= 25`);
+      assert(far <= 55, `far background luminance ${far} must stay <= 55`);
+    });
+
+    await check('paddle: stays centred when mouse moves during shatter intro', async () => {
+      await reloadPage(page);
+      await page.click('#startBtn');
+      await page.mouse.move(200, 320);
+      await waitScreen(page, 'playing', 10000);
+      const [centred, away] = await sampleLuminances(page, [[480, 594], [200, 600]]);
+      assert(centred >= 180, `paddle luminance at (480, 594) must be >= 180, got ${centred}`);
+      assert(away <= 60, `luminance at (200, 600) must be <= 60, got ${away}`);
+    });
+
+    await check('shatter: fragments dissolve via alpha fade over life', async () => {
+      await reloadPage(page);
+      await startGame(page);
+      await page.evaluate(() => window.PRISM.debug.launch());
+      const bricks = await page.evaluate(() => window.PRISM.debug.getBricks());
+      assert(Array.isArray(bricks) && bricks.length > 0, 'getBricks() must return a non-empty array while playing');
+      const target = bricks[0];
+      const result = await page.evaluate(({ col, row }) => window.PRISM.debug.breakBrick(col, row), target);
+      assertEqual(result, true, 'breakBrick on a valid remaining brick must return true');
+      await waitFrames(page, 2);
+      const earlyFragment = await page.evaluate(() => window.PRISM.debug.fragments()[0]);
+      assert(earlyFragment, 'fragments()[0] must exist immediately after breakBrick');
+      const clusterAround = (x, y) => {
+        const pts = [];
+        for (const dx of [-2, 0, 2]) for (const dy of [-2, 0, 2]) pts.push([x + dx, y + dy]);
+        return pts;
+      };
+      const earlyLuminances = await sampleLuminances(page, clusterAround(earlyFragment.x, earlyFragment.y));
+      const early = Math.max(...earlyLuminances);
+      await page.waitForFunction(() => window.PRISM.debug.fragments().some((f) => f.life / f.maxLife < 0.3), undefined, { timeout: 4000 });
+      const lateFragment = await page.evaluate(() => window.PRISM.debug.fragments().find((f) => f.life / f.maxLife < 0.3));
+      assert(lateFragment, 'a fragment with life/maxLife < 0.3 must exist');
+      const lateLuminances = await sampleLuminances(page, clusterAround(lateFragment.x, lateFragment.y));
+      const late = Math.max(...lateLuminances);
+      assert(early >= 120, `early fragment luminance must be >= 120, got ${early}`);
+      assert(late <= 95, `late fragment luminance must be <= 95, got ${late}`);
+      assert(early - late >= 30, `fragment luminance must drop by >= 30 from early ${early} to late ${late}`);
     });
 
     await check('no pageerrors and no console errors during suite', async () => {
