@@ -539,6 +539,55 @@ async function main() {
       assert(brickTopMean - brickBottomMean >= 12, `paused brick top strip luminance ${brickTopMean} must exceed bottom strip ${brickBottomMean} by >= 12`);
     });
 
+    await check('glow: near-object glow brighter than far background, far stays dim', async () => {
+      await reloadPage(page);
+      await startGame(page);
+      await page.waitForTimeout(100);
+      const bricks = await page.evaluate(() => window.PRISM.debug.getBricks());
+      assert(Array.isArray(bricks) && bricks.length > 0, 'getBricks() must return a non-empty array');
+      const brick = bricks.find((b) => b.type === 'N') || bricks[0];
+      const cx = 40 + brick.col * 88 + 41;
+      const cy = 110 + brick.row * 36 + 15;
+      const [near, far] = await sampleLuminances(page, [[cx + 50, cy], [480, 500]]);
+      assert(near - far >= 12, `near-object glow luminance ${near} must exceed far background ${far} by >= 12`);
+      assert(far <= 55, `far background luminance ${far} must stay <= 55`);
+    });
+
+    await check('glow: shatter glow stays local after breakBrick', async () => {
+      await reloadPage(page);
+      await startGame(page);
+      await page.waitForTimeout(100);
+      const bricks = await page.evaluate(() => window.PRISM.debug.getBricks());
+      assert(Array.isArray(bricks) && bricks.length > 0, 'getBricks() must return a non-empty array');
+      const brick = bricks.find((b) => b.type === 'N') || bricks[0];
+      const cx = 40 + brick.col * 88 + 41;
+      const cy = 110 + brick.row * 36 + 15;
+      await page.evaluate(({ row, col }) => window.PRISM.debug.breakBrick(row, col), { row: brick.row, col: brick.col });
+      const [near, far] = await sampleLuminances(page, [[cx, cy], [480, 500]]);
+      const fragmentCount = await page.evaluate(() => window.PRISM.debug.fragments().length);
+      assert(fragmentCount > 0, `breakBrick must spawn fragments, got ${fragmentCount}`);
+      assert(near - far >= 8, `shatter glow near luminance ${near} must exceed far background ${far} by >= 8`);
+    });
+
+    await check('glow: state and bricks unchanged after start and launch', async () => {
+      await reloadPage(page);
+      await startGame(page);
+      const before = await page.evaluate(() => window.PRISM.state());
+      const beforeBrickCount = await page.evaluate(() => window.PRISM.debug.getBricks().length);
+      await page.evaluate(() => window.PRISM.debug.launch());
+      await page.waitForFunction(() => {
+        const state = window.PRISM.state();
+        return state.screen === 'playing' && state.ballCount >= 1;
+      });
+      const after = await page.evaluate(() => window.PRISM.state());
+      const afterBrickCount = await page.evaluate(() => window.PRISM.debug.getBricks().length);
+      assert(after.level === before.level, `level must be unchanged: before ${before.level}, after ${after.level}`);
+      assert(after.lives === before.lives, `lives must be unchanged: before ${before.lives}, after ${after.lives}`);
+      assert(after.score === before.score, `score must be unchanged: before ${before.score}, after ${after.score}`);
+      assert(after.bricksRemaining === before.bricksRemaining, `bricksRemaining must be unchanged: before ${before.bricksRemaining}, after ${after.bricksRemaining}`);
+      assert(afterBrickCount === beforeBrickCount, `brick count must be unchanged: before ${beforeBrickCount}, after ${afterBrickCount}`);
+    });
+
     await check('applyPowerup: wide, multi, warp, pulse', async () => {
       await reloadPage(page);
       await startGame(page);
