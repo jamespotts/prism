@@ -63,6 +63,22 @@ async function startGame(page) {
   await waitScreen(page, 'playing', 10000);
 }
 
+async function sampleLuminances(page, points) {
+  return page.evaluate((pts) => {
+    const canvas = document.getElementById('game');
+    const gl = canvas.getContext('webgl2');
+    if (!gl) throw new Error('WebGL2 context unavailable for pixel sampling');
+    return pts.map(([wx, wy]) => {
+      const dx = Math.round(wx / 960 * canvas.width);
+      const dyTop = Math.round(wy / 640 * canvas.height);
+      const glY = canvas.height - 1 - dyTop;
+      const px = new Uint8Array(4);
+      gl.readPixels(dx, glY, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      return 0.2126 * px[0] + 0.7152 * px[1] + 0.0722 * px[2];
+    });
+  }, points);
+}
+
 async function takeShot(page, filename) {
   fs.mkdirSync(shotsDir, { recursive: true });
   await page.screenshot({ path: path.join(shotsDir, filename) });
@@ -443,6 +459,84 @@ async function main() {
         undefined,
         { timeout: 4000 }
       );
+    });
+
+    await check('dimensionality: brick, paddle and ball shading is not flat', async () => {
+      await reloadPage(page);
+      await startGame(page);
+      await page.waitForTimeout(100);
+      const bricks = await page.evaluate(() => window.PRISM.debug.getBricks());
+      assert(Array.isArray(bricks) && bricks.length > 0, 'getBricks() must return a non-empty array while playing');
+      const brick = bricks.find((b) => b.type === 'N') || bricks[0];
+      const cx = 40 + brick.col * 88 + 41;
+      const cy = 110 + brick.row * 36 + 15;
+      const mean = (values) => values.reduce((sum, v) => sum + v, 0) / values.length;
+      const brickOffsets = [-30, -20, -10, 0, 10, 20, 30];
+      const brickTopPoints = brickOffsets.map((dx) => [cx + dx, cy - 11]);
+      const brickBottomPoints = brickOffsets.map((dx) => [cx + dx, cy + 11]);
+      const brickLuminances = await sampleLuminances(page, [...brickTopPoints,...brickBottomPoints]);
+      const brickTopMean = mean(brickLuminances.slice(0, brickOffsets.length));
+      const brickBottomMean = mean(brickLuminances.slice(brickOffsets.length));
+      assert(brickTopMean - brickBottomMean >= 12, `brick top strip luminance ${brickTopMean} must exceed bottom strip ${brickBottomMean} by >= 12`);
+      const paddleXs = [440, 460, 480, 500, 520];
+      const paddleTopPoints = paddleXs.map((x) => [x, 592]);
+      const paddleBottomPoints = paddleXs.map((x) => [x, 604]);
+      const paddleLuminances = await sampleLuminances(page, [...paddleTopPoints,...paddleBottomPoints]);
+      const paddleTopMean = mean(paddleLuminances.slice(0, paddleXs.length));
+      const paddleBottomMean = mean(paddleLuminances.slice(paddleXs.length));
+      assert(paddleTopMean - paddleBottomMean >= 10, `paddle top strip luminance ${paddleTopMean} must exceed bottom strip ${paddleBottomMean} by >= 10`);
+      const ballLuminances = await sampleLuminances(page, [[480, 581], [487, 581], [480, 588]]);
+      const ballCentre = ballLuminances[0];
+      const ballEdgeMean = mean(ballLuminances.slice(1));
+      assert(ballCentre - ballEdgeMean >= 12, `ball centre luminance ${ballCentre} must exceed edge mean ${ballEdgeMean} by >= 12`);
+      const state = await getState(page);
+      assertEqual(state.screen, 'playing','screen must remain playing after pixel sampling');
+    });
+
+    await check('dimensionality: gameplay state unchanged after start and launch', async () => {
+      await reloadPage(page);
+      await startGame(page);
+      const before = await getState(page);
+      assertEqual(before.screen, 'playing','screen must be playing after start');
+      assertEqual(before.level, 1, 'level must be 1 after start');
+      assertEqual(before.lives, 3, 'lives must be 3 after start');
+      assertEqual(before.ballCount, 1, 'ballCount must be 1 after start');
+      assertEqual(before.paddleWidth, 120, 'paddleWidth must be 120 after start');
+      assert(before.bricksRemaining > 0, 'bricksRemaining must be > 0 after start');
+      assertEqual(typeof before.multiplier, 'number','multiplier must be a number after start');
+      await page.evaluate(() => window.PRISM.debug.launch());
+      await page.waitForFunction(
+        () => window.PRISM.state().screen === 'playing' && window.PRISM.state().ballCount >= 1,
+        undefined,
+        { timeout: 5000 }
+      );
+      const after = await getState(page);
+      assertEqual(after.level, 1, 'level must remain 1 after launch');
+      assertEqual(after.lives, 3, 'lives must remain 3 after launch');
+      assert(after.bricksRemaining > 0, 'bricksRemaining must remain > 0 after launch');
+      assert(after.ballCount >= 1, 'ballCount must be >= 1 after launch');
+    });
+
+    await check('dimensionality: shading remains while paused', async () => {
+      await reloadPage(page);
+      await startGame(page);
+      await page.waitForTimeout(100);
+      const bricks = await page.evaluate(() => window.PRISM.debug.getBricks());
+      assert(Array.isArray(bricks) && bricks.length > 0, 'getBricks() must return a non-empty array while playing');
+      const brick = bricks.find((b) => b.type === 'N') || bricks[0];
+      const cx = 40 + brick.col * 88 + 41;
+      const cy = 110 + brick.row * 36 + 15;
+      await page.click('#pauseBtn');
+      await waitScreen(page, 'paused');
+      await page.waitForTimeout(100);
+      const mean = (values) => values.reduce((sum, v) => sum + v, 0) / values.length;
+      const brickOffsets = [-30, -20, -10, 0, 10, 20, 30];
+      const brickTopPoints = brickOffsets.map((dx) => [cx + dx, cy - 11]);
+      const brickBottomPoints = brickOffsets.map((dx) => [cx + dx, cy + 11]);
+      const brickLuminances = await sampleLuminances(page, [...brickTopPoints,...brickBottomPoints]);
+      const brickTopMean = mean(brickLuminances.slice(0, brickOffsets.length));
+      const brickBottomMean = mean(brickLuminances.slice(brickOffsets.length));
+      assert(brickTopMean - brickBottomMean >= 12, `paused brick top strip luminance ${brickTopMean} must exceed bottom strip ${brickBottomMean} by >= 12`);
     });
 
     await check('applyPowerup: wide, multi, warp, pulse', async () => {

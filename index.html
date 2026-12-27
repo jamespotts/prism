@@ -64,6 +64,7 @@ var MAX_FRAGMENTS=120, MAX_EJECTA=120;
 var wideUntil=0, slowmoUntil=0, wideActive=false, slowmoActive=false;
 var hitStopUntil=0, shakeAmp=0, shakeOffset=[0,0];
 var shatterStart=0, orbX=-50, orbY=294, orbActive=false;
+var depthTime=0;
 var breakTimes=[];
 var keys={};
 
@@ -190,15 +191,15 @@ function makeProgram(vsSrc,fsSrc,names){
   var loc={};for(var i=0;i<names.length;i++)loc[names[i]]=gl.getUniformLocation(p,names[i]);return {prog:p,loc:loc};
 }
 function initGL(){
-  try{gl=canvas.getContext("webgl2",{antialias:true,alpha:false});}catch(e){gl=null;}
+  try{gl=canvas.getContext("webgl2",{antialias:true,alpha:false,preserveDrawingBuffer:true});}catch(e){gl=null;}
   if(!gl)return;
   try{
     var BG_VS="#version 300 es\nlayout(location=0) in vec2 a_pos; out vec2 v_uv; void main(){v_uv=a_pos*0.5+0.5; gl_Position=vec4(a_pos,0.0,1.0);}";
     var BG_FS="#version 300 es\nprecision highp float; in vec2 v_uv; out vec4 fragColor; uniform sampler2D u_ripple; uniform float u_time; uniform vec4 u_glows[4]; uniform vec3 u_cols[4];\nfloat H(vec2 uv){return texture(u_ripple,uv).r*2.0-1.0;}\nvoid main(){vec2 uv=v_uv; float e=0.004; float c=H(uv); float dx=H(uv+vec2(e,0.0))-H(uv-vec2(e,0.0)); float dy=H(uv+vec2(0.0,e))-H(uv-vec2(0.0,e)); vec3 base=vec3(0.012,0.022,0.048); float n=length(vec2(dx,dy)); float caust=pow(clamp(n*7.0,0.0,1.0),2.0)*0.28; float shimmer=pow(0.5+0.5*sin(c*16.0+u_time*1.4+dx*22.0+dy*22.0),3.0)*0.13; vec3 col=base+vec3(0.10,0.26,0.42)*caust+vec3(0.05,0.13,0.22)*shimmer+vec3(0.04,0.10,0.18)*(c*0.5+0.5)*0.35;\nfor(int i=0;i<4;i++){vec2 d=uv-u_glows[i].xy; float g=exp(-dot(d,d)/(u_glows[i].z*u_glows[i].z))*u_glows[i].w; col+=u_cols[i]*g;}\nfloat vig=smoothstep(1.25,0.45,length(uv-0.5)*1.35); col*=mix(0.55,1.0,vig); fragColor=vec4(col,1.0);} ";
     bgProg=makeProgram(BG_VS,BG_FS,["u_ripple","u_time","u_glows","u_cols"]);
     var Q_VS="#version 300 es\nlayout(location=0) in vec2 a_pos; uniform vec2 u_rect; uniform vec2 u_size; uniform vec2 u_offset; out vec2 v_uv; out vec2 v_local; void main(){v_uv=a_pos+0.5; v_local=a_pos; vec2 world=u_rect+a_pos*u_size+u_offset; gl_Position=vec4(world.x/960.0*2.0-1.0, 1.0-world.y/640.0*2.0, 0.0, 1.0);}";
-    var Q_FS="#version 300 es\nprecision highp float; in vec2 v_uv; in vec2 v_local; out vec4 fragColor; uniform int u_kind; uniform vec3 u_color; uniform float u_time; uniform float u_hp; uniform float u_maxHp; uniform float u_glowOnly; uniform int u_glyph; uniform vec2 u_size;\nfloat sdBox(vec2 p, vec2 b, float r){vec2 q=abs(p)-b+r; return length(max(q,vec2(0.0)))+min(max(q.x,q.y),0.0)-r;}\nvoid main(){\nif(u_glowOnly>0.5){float d=length(v_local)*1.4142; float a=pow(clamp(1.0-d,0.0,1.0),2.0)*0.5; fragColor=vec4(u_color,a); return;}\nif(u_kind==4||u_kind==6){float d=length(v_local)*2.0; if(d>1.0)discard; vec3 col=mix(vec3(1.0),u_color,pow(d,1.5)); col+=vec3(0.5,0.7,0.8)*(1.0-smoothstep(0.55,1.0,d))*0.8; fragColor=vec4(col,1.0); return;}\nif(u_kind==3){float d=sdBox(v_local,vec2(0.5,0.5),0.38); if(d>0.0)discard; float edge=smoothstep(0.10,0.0,d); vec3 col=u_color+vec3(0.7,0.9,1.0)*edge*0.7; col+=vec3(0.5,0.8,1.0)*(1.0-smoothstep(0.0,0.35,v_uv.y))*0.35; fragColor=vec4(col,1.0); return;}\nif(u_kind==5){float d=sdBox(v_local,vec2(0.5,0.5),0.45); if(d>0.0)discard; vec3 col=u_color; col+=vec3(0.6,0.8,1.0)*smoothstep(0.08,0.0,d)*0.7; if(v_uv.x>0.30&&v_uv.x<0.70&&v_uv.y>0.20&&v_uv.y<0.80){int gx=int(floor((v_uv.x-0.30)/0.13334)); int gy=int(floor((0.80-v_uv.y)/0.12)); if(gx>=0&&gx<3&&gy>=0&&gy<5){int bit=(u_glyph>>(gy*3+gx))&1; if(bit==1)col=vec3(1.0);}} fragColor=vec4(col,1.0); return;}\nfloat d=sdBox(v_local,vec2(0.5,0.5),0.18); if(d>0.0)discard; vec3 col=u_color; float diag=abs(fract((v_uv.x*2.0+v_uv.y*2.0))-0.5); if(diag>0.46)col*=0.62; float diag2=abs(fract((v_uv.x*3.0-v_uv.y*2.0))-0.5); if(diag2>0.47)col*=0.82; if(u_kind==2){float t=v_uv.x*0.7+v_uv.y*0.5+u_time*0.25; col=0.5+0.5*cos(6.28318*(t+vec3(0.0,0.33,0.67))); col*=0.85;} if(u_kind==1&&u_hp<u_maxHp-0.5){float cr=abs(fract((v_uv.x*5.0+v_uv.y*4.0))-0.5); if(cr>0.465)col*=0.35; float cr2=abs(fract((v_uv.x*3.0-v_uv.y*6.0))-0.5); if(cr2>0.47)col*=0.45;} col+=vec3(0.65,0.75,0.95)*(1.0-smoothstep(0.0,0.30,v_uv.y))*0.4; col*=0.72+0.28*smoothstep(0.0,-0.10,d); fragColor=vec4(col,1.0);}";
-    quadProg=makeProgram(Q_VS,Q_FS,["u_rect","u_size","u_offset","u_kind","u_color","u_time","u_hp","u_maxHp","u_glowOnly","u_glyph"]);
+    var Q_FS="#version 300 es\nprecision highp float; in vec2 v_uv; in vec2 v_local; out vec4 fragColor; uniform int u_kind; uniform vec3 u_color; uniform float u_time; uniform float u_hp; uniform float u_maxHp; uniform float u_glowOnly; uniform int u_glyph; uniform vec2 u_size; uniform float u_alpha;\nfloat sdBox(vec2 p, vec2 b, float r){vec2 q=abs(p)-b+r; return length(max(q,vec2(0.0)))+min(max(q.x,q.y),0.0)-r;}\nvoid main(){\nif(u_glowOnly>0.5){float d=length(v_local)*1.4142; float a=pow(clamp(1.0-d,0.0,1.0),2.0)*0.5; fragColor=vec4(u_color,a*u_alpha); return;}\nif(u_kind==8){float d=sdBox(v_local,vec2(0.5,0.5),0.18); if(d>0.0)discard; fragColor=vec4(vec3(0.02,0.03,0.06),0.38*u_alpha); return;}\nif(u_kind==9){float d=length(v_local)*2.0; if(d>1.0)discard; fragColor=vec4(vec3(0.02,0.03,0.06),0.38*u_alpha); return;}\nif(u_kind==4||u_kind==6){float d=length(v_local)*2.0; if(d>1.0)discard; vec3 col=mix(vec3(1.0),u_color,pow(d,1.5)); col+=vec3(0.5,0.7,0.8)*(1.0-smoothstep(0.55,1.0,d))*0.8; col*=0.78+0.22*(1.0-v_uv.y); col*=1.0-0.18*v_uv.x; col+=vec3(0.45)*exp(-pow(length(v_local-vec2(-0.18,-0.22))*3.0,2.0))*0.6; fragColor=vec4(col,u_alpha); return;}\nif(u_kind==3){float d=sdBox(v_local,vec2(0.5,0.5),0.38); if(d>0.0)discard; float edge=smoothstep(0.10,0.0,d); vec3 col=u_color+vec3(0.7,0.9,1.0)*edge*0.7; col+=vec3(0.5,0.8,1.0)*(1.0-smoothstep(0.0,0.35,v_uv.y))*0.35; col*=1.0-0.62*smoothstep(0.40,1.0,v_uv.y); col*=1.0-0.25*smoothstep(0.88,1.0,v_uv.x); col+=vec3(0.35,0.45,0.55)*(1.0-smoothstep(0.0,0.12,v_uv.x))*0.5; fragColor=vec4(col,u_alpha); return;}\nif(u_kind==5){float d=sdBox(v_local,vec2(0.5,0.5),0.45); if(d>0.0)discard; vec3 col=u_color; col+=vec3(0.6,0.8,1.0)*smoothstep(0.08,0.0,d)*0.7; if(v_uv.x>0.30&&v_uv.x<0.70&&v_uv.y>0.20&&v_uv.y<0.80){int gx=int(floor((v_uv.x-0.30)/0.13334)); int gy=int(floor((0.80-v_uv.y)/0.12)); if(gx>=0&&gx<3&&gy>=0&&gy<5){int bit=(u_glyph>>(gy*3+gx))&1; if(bit==1)col=vec3(1.0);}} fragColor=vec4(col,1.0); return;}\nfloat d=sdBox(v_local,vec2(0.5,0.5),0.18); if(d>0.0)discard; vec3 col=u_color; float diag=abs(fract((v_uv.x*2.0+v_uv.y*2.0))-0.5); if(diag>0.46)col*=0.62; float diag2=abs(fract((v_uv.x*3.0-v_uv.y*2.0))-0.5); if(diag2>0.47)col*=0.82; if(u_kind==2){float t=v_uv.x*0.7+v_uv.y*0.5+u_time*0.25; col=0.5+0.5*cos(6.28318*(t+vec3(0.0,0.33,0.67))); col*=0.85;} if(u_kind==1&&u_hp<u_maxHp-0.5){float cr=abs(fract((v_uv.x*5.0+v_uv.y*4.0))-0.5); if(cr>0.465)col*=0.35; float cr2=abs(fract((v_uv.x*3.0-v_uv.y*6.0))-0.5); if(cr2>0.47)col*=0.45;} float bevelTop=1.0-smoothstep(0.0,0.18,v_uv.y); float bevelBottom=smoothstep(0.82,1.0,v_uv.y); float insetF=smoothstep(0.06,0.10,min(min(v_uv.x,1.0-v_uv.x),min(v_uv.y,1.0-v_uv.y))); col+=vec3(0.45,0.55,0.75)*bevelTop*0.55; col*=1.0-0.38*bevelBottom; col*=1.0-0.22*smoothstep(0.85,1.0,v_uv.x); col+=vec3(0.25,0.30,0.40)*(1.0-smoothstep(0.0,0.15,v_uv.x))*0.4; col*=0.88+0.12*insetF; fragColor=vec4(col,u_alpha);}";
+    quadProg=makeProgram(Q_VS,Q_FS,["u_rect","u_size","u_offset","u_kind","u_color","u_time","u_hp","u_maxHp","u_glowOnly","u_glyph","u_alpha"]);
     var P_VS="#version 300 es\nlayout(location=0) in vec2 a_pos; layout(location=1) in vec4 a_color; layout(location=2) in float a_size; uniform float u_scale; uniform vec2 u_offset; out vec4 v_color; void main(){v_color=a_color; vec2 world=a_pos+u_offset; gl_Position=vec4(world.x/960.0*2.0-1.0,1.0-world.y/640.0*2.0,0.0,1.0); gl_PointSize=max(1.0,a_size*u_scale);}";
     var P_FS="#version 300 es\nprecision highp float; in vec4 v_color; out vec4 fragColor; void main(){vec2 c=gl_PointCoord-0.5; float d=length(c)*2.0; if(d>1.0)discard; float a=v_color.a*(1.0-d); fragColor=vec4(v_color.rgb,a);}";
     partProg=makeProgram(P_VS,P_FS,["u_scale","u_offset"]);
@@ -486,7 +487,7 @@ function drawQuad(cx,cy,w,h,kind,color,opts){
   gl.uniform2f(L.u_rect,cx,cy);gl.uniform2f(L.u_size,w,h);gl.uniform2f(L.u_offset,shakeOffset[0],shakeOffset[1]);
   gl.uniform1i(L.u_kind,kind);gl.uniform3f(L.u_color,color[0],color[1],color[2]);
   gl.uniform1f(L.u_time,performance.now()/1000);gl.uniform1f(L.u_hp,opts.hp!=null?opts.hp:1);gl.uniform1f(L.u_maxHp,opts.maxHp!=null?opts.maxHp:1);
-  gl.uniform1f(L.u_glowOnly,opts.glow?1:0);gl.uniform1i(L.u_glyph,opts.glyph||0);
+  gl.uniform1f(L.u_glowOnly,opts.glow?1:0);gl.uniform1i(L.u_glyph,opts.glyph||0);gl.uniform1f(L.u_alpha,opts.alpha!==undefined?opts.alpha:1);
   gl.bindVertexArray(quadVAO);gl.drawElements(gl.TRIANGLES,6,gl.UNSIGNED_SHORT,0);gl.bindVertexArray(null);
 }
 function drawEntity(cx,cy,w,h,kind,color,opts){
@@ -495,6 +496,7 @@ function drawEntity(cx,cy,w,h,kind,color,opts){
 }
 function render(now){
   if(!gl||!bgProg)return;
+  if(screen!=="paused")depthTime=now;
   gl.viewport(0,0,canvas.width,canvas.height);gl.clearColor(0.008,0.012,0.03,1);gl.clear(gl.COLOR_BUFFER_BIT);
   var glowData=new Float32Array(16);var colData=new Float32Array(12);
   function setGlow(i,x,y,radius,inten,col){glowData[i*4]=x/ARENA_W;glowData[i*4+1]=1-y/ARENA_H;glowData[i*4+2]=radius;glowData[i*4+3]=inten;colData[i*3]=col[0];colData[i*3+1]=col[1];colData[i*3+2]=col[2];}
@@ -513,9 +515,11 @@ function render(now){
     if(orbActive&&screen==="shatter")drawEntity(orbX,orbY,36,36,6,[1,0.8,0.35],{glow:true});
   }
   if(screen==="playing"||screen==="paused"){
-    bricks.forEach(function(br){var kind=br.type==="armored"?1:(br.type==="refractor"?2:0);drawEntity(br.x,br.y,br.w,br.h,kind,br.color,{hp:br.hp,maxHp:br.type==="armored"?2:1,glow:true});});
+    var shX=5+Math.sin(depthTime*0.001)*0.6; var shY=6+Math.cos(depthTime*0.0013)*0.6;
+    bricks.forEach(function(br){drawQuad(br.x+shX,br.y+shY,br.w,br.h,8,[0,0,0]);var kind=br.type==="armored"?1:(br.type==="refractor"?2:0);drawEntity(br.x,br.y,br.w,br.h,kind,br.color,{hp:br.hp,maxHp:br.type==="armored"?2:1,glow:true});});
+    drawQuad(paddle.x+shX+1,paddle.y+shY+2,paddle.w,PADDLE_H,8,[0,0,0]);
     drawEntity(paddle.x,paddle.y,paddle.w,PADDLE_H,3,[0.2,0.85,1],{glow:true});
-    balls.forEach(function(b){drawEntity(b.x,b.y,BALL_R*2,BALL_R*2,4,[0.45,0.9,1],{glow:true});});
+    balls.forEach(function(b){drawQuad(b.x+shX,b.y+shY,BALL_R*2,BALL_R*2,9,[0,0,0]);drawEntity(b.x,b.y,BALL_R*2,BALL_R*2,4,[0.45,0.9,1],{glow:true});});
     powerups.forEach(function(p){drawEntity(p.x,p.y,26,26,5,POW_COLORS[p.type]||[1,1,1],{glyph:glyphFor(p.type),glow:true});});
     fragments.forEach(function(f){var ca=Math.abs(Math.cos(f.angle));var sa=Math.abs(Math.sin(f.angle));var rw=f.size*(ca+sa);var rh=f.size*(sa+ca);var fs=0.35+0.65*(f.life/f.maxLife);drawQuad(f.x,f.y,rw,rh,0,[f.color[0]*fs,f.color[1]*fs,f.color[2]*fs]);});
     ejecta.forEach(function(e){var es=0.35+0.65*(e.life/e.maxLife);drawQuad(e.x,e.y,e.size*2,e.size*2,4,[e.color[0]*es,e.color[1]*es,e.color[2]*es]);});
