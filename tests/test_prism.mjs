@@ -171,7 +171,7 @@ async function main() {
       }
       assert(sawA, 'at least one level must contain A');
       assert(sawR, 'at least one level must contain R');
-      for (const method of ['setLives','setScore','setLevel', 'launch', 'dropBall', 'breakBrick', 'breakAllBricks','spawnPowerup', 'applyPowerup', 'getBricks', 'titleBricks']) {
+      for (const method of ['setLives','setScore','setLevel', 'launch', 'dropBall', 'breakBrick', 'breakAllBricks','spawnPowerup', 'applyPowerup', 'getBricks', 'titleBricks', 'fragments', 'ejecta']) {
         assert(data.debugMethods.includes(method), `PRISM.debug.${method} missing`);
       }
     });
@@ -275,6 +275,173 @@ async function main() {
         },
         { beforeBricks: before.bricksRemaining, beforeScore: before.score },
         { timeout: 5000 }
+      );
+    });
+
+    await check('shatter: breakBrick spawns fragments and ejecta, state updates immediately', async () => {
+      await reloadPage(page);
+      await startGame(page);
+      await page.evaluate(() => window.PRISM.debug.launch());
+      const bricks = await page.evaluate(() => window.PRISM.debug.getBricks());
+      assert(Array.isArray(bricks) && bricks.length > 0, 'getBricks() must return a non-empty array while playing');
+      const target = bricks[0];
+      const before = await getState(page);
+      const snap = await page.evaluate(({ col, row }) => {
+        const result = window.PRISM.debug.breakBrick(col, row);
+        return {
+          result,
+          fragments: window.PRISM.debug.fragments(),
+          ejecta: window.PRISM.debug.ejecta(),
+          state: window.PRISM.state()
+        };
+      }, target);
+      assertEqual(snap.result, true, 'breakBrick on a valid remaining brick must return true');
+      assertEqual(snap.state.bricksRemaining, before.bricksRemaining - 1, 'bricksRemaining must drop by exactly 1 synchronously');
+      assert(snap.state.score > before.score,'score must increase synchronously');
+      assert(Array.isArray(snap.fragments), 'debug.fragments() must return an array');
+      assert(Array.isArray(snap.ejecta), 'debug.ejecta() must return an array');
+      assert(snap.fragments.length >= 3, `expected at least 3 fragments, got ${snap.fragments.length}`);
+      assert(snap.ejecta.length >= 2, `expected at least 2 ejecta, got ${snap.ejecta.length}`);
+      const isFiniteColor = (color) => Array.isArray(color) && color.length === 3 && color.every((v) => Number.isFinite(v));
+      const centreX = 40 + target.col * 88 + 41;
+      const centreY = 110 + target.row * 36 + 15;
+      snap.fragments.forEach((f, i) => {
+        for (const key of ['x', 'y', 'vx', 'vy', 'angle', 'angularVelocity', 'life','maxLife','size']) {
+          assert(Number.isFinite(f[key]), `fragment ${i} field ${key} must be a finite number, got ${JSON.stringify(f[key])}`);
+        }
+        assert(f.life > 0, `fragment ${i} life must be > 0`);
+        assert(f.life <= f.maxLife, `fragment ${i} life must be <= maxLife`);
+        assert(f.size > 0, `fragment ${i} size must be > 0`);
+        assert(f.size >= 8 && f.size <= 18, `fragment ${i} initial size must be 8..18, got ${f.size}`);
+        assert(f.maxLife >= 0.55 && f.maxLife <= 0.95, `fragment ${i} maxLife must be 0.55..0.95, got ${f.maxLife}`);
+        assert(f.angularVelocity >= -6 && f.angularVelocity <= 6, `fragment ${i} angularVelocity must be -6..6, got ${f.angularVelocity}`);
+        assert(isFiniteColor(f.color), `fragment ${i} color must be an array of 3 finite numbers`);
+        const speed = Math.hypot(f.vx, f.vy);
+        assert(speed >= 80 && speed <= 260, `fragment ${i} speed must be 80..260, got ${speed}`);
+        const dist = Math.hypot(f.x - centreX, f.y - centreY);
+        assert(dist <= 20, `fragment ${i} must spawn within 20px of brick centre, distance ${dist}`);
+      });
+      snap.ejecta.forEach((e, i) => {
+        for (const key of ['x', 'y', 'vx', 'vy', 'heading', 'life','maxLife','size']) {
+          assert(Number.isFinite(e[key]), `ejecta ${i} field ${key} must be a finite number, got ${JSON.stringify(e[key])}`);
+        }
+        assert(e.life > 0, `ejecta ${i} life must be > 0`);
+        assert(e.life <= e.maxLife, `ejecta ${i} life must be <= maxLife`);
+        assert(e.size > 0, `ejecta ${i} size must be > 0`);
+        assert(e.size >= 3 && e.size <= 6, `ejecta ${i} size must be 3..6, got ${e.size}`);
+        assert(e.maxLife >= 0.30 && e.maxLife <= 0.55, `ejecta ${i} maxLife must be 0.30..0.55, got ${e.maxLife}`);
+        assert(isFiniteColor(e.color), `ejecta ${i} color must be an array of 3 finite numbers`);
+        const speed = Math.hypot(e.vx, e.vy);
+        assert(speed >= 180 && speed <= 380, `ejecta ${i} speed must be 180..380, got ${speed}`);
+      });
+      const normalisedDiff = (a, b) => {
+        const d = Math.abs(a - b) % (2 * Math.PI);
+        return d > Math.PI? 2 * Math.PI - d : d;
+      };
+      let sawSeparatedPair = false;
+      for (let i = 0; i < snap.ejecta.length &&!sawSeparatedPair; i++) {
+        for (let j = i + 1; j < snap.ejecta.length; j++) {
+          if (normalisedDiff(snap.ejecta[i].heading, snap.ejecta[j].heading) > 0.3) sawSeparatedPair = true;
+        }
+      }
+      assert(sawSeparatedPair, 'at least one ejecta heading pair must differ by > 0.3 rad (normalised)');
+      const average = (items, key) => items.reduce((sum, item) => sum + item[key], 0) / items.length;
+      const firstAvgLife = average(snap.fragments, 'life');
+      const firstAvgSize = average(snap.fragments,'size');
+      await page.waitForTimeout(120);
+      const secondFragments = await page.evaluate(() => window.PRISM.debug.fragments());
+      if (secondFragments.length > 0) {
+        assert(average(secondFragments, 'life') < firstAvgLife, 'average fragment life must decrease over ~120ms');
+        assert(average(secondFragments,'size') < firstAvgSize, 'average fragment size must decrease over ~120ms');
+      }
+    });
+
+    await check('shatter: fragments and ejecta expire and clear', async () => {
+      await reloadPage(page);
+      await startGame(page);
+      await page.evaluate(() => window.PRISM.debug.launch());
+      const bricks = await page.evaluate(() => window.PRISM.debug.getBricks());
+      assert(Array.isArray(bricks) && bricks.length > 0, 'getBricks() must return a non-empty array while playing');
+      const result = await page.evaluate(({ col, row }) => window.PRISM.debug.breakBrick(col, row), bricks[0]);
+      assertEqual(result, true, 'breakBrick on a valid remaining brick must return true');
+      await page.waitForFunction(
+        () => window.PRISM.debug.fragments().length === 0 && window.PRISM.debug.ejecta().length === 0,
+        undefined,
+        { timeout: 4000 }
+      );
+      const counts = await page.evaluate(() => ({
+        fragments: window.PRISM.debug.fragments().length,
+        ejecta: window.PRISM.debug.ejecta().length
+      }));
+      assertEqual(counts.fragments, 0, 'fragments must expire to empty within 4s');
+      assertEqual(counts.ejecta, 0, 'ejecta must expire to empty within 4s');
+    });
+
+    await check('shatter: pause freezes fragments, resume expires them', async () => {
+      await reloadPage(page);
+      await startGame(page);
+      await page.evaluate(() => window.PRISM.debug.launch());
+      const bricks = await page.evaluate(() => window.PRISM.debug.getBricks());
+      assert(Array.isArray(bricks) && bricks.length > 0, 'getBricks() must return a non-empty array while playing');
+      const result = await page.evaluate(({ col, row }) => window.PRISM.debug.breakBrick(col, row), bricks[0]);
+      assertEqual(result, true, 'breakBrick on a valid remaining brick must return true');
+      const captured = await page.evaluate(() => ({
+        fragments: window.PRISM.debug.fragments().length,
+        ejecta: window.PRISM.debug.ejecta().length
+      }));
+      assert(captured.fragments > 0, 'fragments must be present immediately after a break');
+      assert(captured.ejecta > 0, 'ejecta must be present immediately after a break');
+      await page.click('#pauseBtn');
+      await waitScreen(page, 'paused', 5000);
+      await page.waitForTimeout(1100);
+      const frozen = await page.evaluate(() => ({
+        fragments: window.PRISM.debug.fragments().length,
+        ejecta: window.PRISM.debug.ejecta().length
+      }));
+      assertEqual(frozen.fragments, captured.fragments, 'fragment count must not change while paused');
+      assertEqual(frozen.ejecta, captured.ejecta, 'ejecta count must not change while paused');
+      await page.click('#pauseBtn');
+      await page.waitForFunction(
+        () => window.PRISM.debug.fragments().length === 0 && window.PRISM.debug.ejecta().length === 0,
+        undefined,
+        { timeout: 4000 }
+      );
+    });
+
+    await check('shatter: cap holds under breakAllBricks', async () => {
+      await reloadPage(page);
+      await startGame(page);
+      const first = await page.evaluate(() => {
+        window.PRISM.debug.breakAllBricks();
+        return {
+          fragments: window.PRISM.debug.fragments(),
+          ejecta: window.PRISM.debug.ejecta(),
+          state: window.PRISM.state()
+        };
+      });
+      assertEqual(first.state.level, 2, 'breakAllBricks on level 1 must advance to level 2');
+      assert(first.fragments.length > 0 && first.fragments.length <= 120, `fragments after breakAllBricks must be 1..120, got ${first.fragments.length}`);
+      assert(first.ejecta.length > 0 && first.ejecta.length <= 120, `ejecta after breakAllBricks must be 1..120, got ${first.ejecta.length}`);
+      await page.waitForFunction(
+        () => window.PRISM.debug.fragments().length === 0 && window.PRISM.debug.ejecta().length === 0,
+        undefined,
+        { timeout: 4000 }
+      );
+      const second = await page.evaluate(() => {
+        window.PRISM.debug.breakAllBricks();
+        return {
+          fragments: window.PRISM.debug.fragments(),
+          ejecta: window.PRISM.debug.ejecta(),
+          state: window.PRISM.state()
+        };
+      });
+      assertEqual(second.state.level, 3, 'breakAllBricks on level 2 must advance to level 3');
+      assert(second.fragments.length > 0 && second.fragments.length <= 120, `fragments after second breakAllBricks must be 1..120, got ${second.fragments.length}`);
+      assert(second.ejecta.length > 0 && second.ejecta.length <= 120, `ejecta after second breakAllBricks must be 1..120, got ${second.ejecta.length}`);
+      await page.waitForFunction(
+        () => window.PRISM.debug.fragments().length === 0 && window.PRISM.debug.ejecta().length === 0,
+        undefined,
+        { timeout: 4000 }
       );
     });
 
