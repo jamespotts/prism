@@ -95,12 +95,21 @@ node tests/test_prism.mjs
 
 It requires Node and Playwright with a Chromium build. Headless WebGL2 needs SwiftShader/Xvfb in this container, which the suite handles automatically. Exit code 0 means all checks passed.
 
+On every push, GitHub runs that suite and a second set in `tests/playwright/`, which plays the game in Chromium and WebKit as a desktop, an Android phone, an iPhone and an iPad. It keeps the pictures they make for three days under the run's Artifacts. To run them on your own machine:
+
+```bash
+npm install --no-save @playwright/test
+npx playwright install chromium webkit
+npx playwright test -c tests/playwright/playwright.config.mjs
+```
+
 ## Project Layout
 
 | Path | Contents |
 | --- | --- |
 | `prism/index.html` | The whole game |
 | `prism/tests/test_prism.mjs` | Verification suite |
+| `prism/tests/playwright/` | Checks in Chromium and WebKit, on four screens |
 | `prism/shots/` | Locally generated screenshots (gitignored) |
 
 ## Credits
