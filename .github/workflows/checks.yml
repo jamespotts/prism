@@ -28,7 +28,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           sudo ln -sf "$(node -p "require('playwright').chromium.executablePath()")" /usr/bin/chromium
-          # Its first glow check measures brightness over moving water, and now and then misses by a little. A real fault fails all three tries.
+          # Two of its glow checks measure brightness over moving water, and now and then one misses. A real fault fails all three tries.
           for i in 1 2 3; do node tests/test_prism.mjs && exit 0; done; exit 1
       - name: Keep the pictures
         if: ${{ !cancelled() }}

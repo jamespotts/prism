@@ -6,7 +6,7 @@
 <title>PRISM</title>
 <style>
 *{box-sizing:border-box}
-html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#02030a;font-family:Georgia,"Times New Roman",serif;color:#dff6ff}
+html,body{touch-action:none;margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#02030a;font-family:Georgia,"Times New Roman",serif;color:#dff6ff}
 #game{position:fixed;inset:0;display:block;width:100vw;height:100vh;background:#02030a;touch-action:none;cursor:crosshair}
 #hud{position:fixed;top:12px;left:12px;display:flex;gap:10px;z-index:10;pointer-events:none;flex-wrap:wrap}
 #hud span{background:rgba(4,18,34,.72);border:1px solid rgba(110,220,255,.45);border-radius:999px;padding:7px 14px;font-size:15px;letter-spacing:.08em;text-shadow:0 0 12px rgba(80,200,255,.8);box-shadow:0 0 18px rgba(0,180,255,.22),inset 0 0 14px rgba(0,120,255,.15);white-space:nowrap}
@@ -22,6 +22,17 @@ button:active{transform:translateY(1px)}
 #overlayTitle{margin:0;font-size:clamp(64px,13vw,128px);line-height:.95;letter-spacing:.14em;color:#fff3b0;text-shadow:0 0 18px #ff9d00,0 0 42px #ff3d81,0 0 80px #22d3ff,0 4px 0 #7a1d5e}
 #overlayText{margin:18px 0 26px;font-size:clamp(16px,2.4vw,22px);color:#cdeeff;text-shadow:0 0 14px rgba(60,190,255,.9);max-width:680px}
 #startBtn{pointer-events:auto;font-size:21px;padding:14px 38px;border-radius:999px;background:linear-gradient(180deg,#ffe98a,#ff7ab8 55%,#22c8ff);color:#08131f;font-weight:bold;text-shadow:none;box-shadow:0 0 30px rgba(255,180,60,.65),0 0 50px rgba(34,200,255,.45)}
+/* The board keeps its shape, so a thin line shows where its walls are. */
+#game{box-shadow:0 0 0 1px rgba(110,220,255,.22)}
+/* Narrow screens: smaller labels, and on an upright phone they sit in one row under the buttons. */
+@media (max-width:760px){
+#hud{gap:6px}
+#hud span{padding:4px 9px;font-size:11px;letter-spacing:.04em}
+}
+@media (max-width:620px){
+#hud{top:54px;right:12px;justify-content:flex-end;flex-wrap:nowrap;gap:4px}
+#hud span{padding:4px 7px;font-size:clamp(9px,2.8vw,11px)}
+}
 </style>
 </head>
 <body>
@@ -473,10 +484,14 @@ function toggleFullscreen(){
   }catch(e){}
 }
 function toWorldX(clientX){var rect=canvas.getBoundingClientRect();return (clientX-rect.left)/rect.width*ARENA_W;}
+/* The board is always 3 to 2, as large as the window allows and in its middle. If the labels would cover the bricks, it moves down, then shrinks. */
 function resize(){
-  var dpr=Math.min(window.devicePixelRatio||1,1.25);
-  canvas.width=Math.max(1,Math.floor(window.innerWidth*dpr));canvas.height=Math.max(1,Math.floor(window.innerHeight*dpr));
-  canvas.style.width=window.innerWidth+"px";canvas.style.height=window.innerHeight+"px";
+  var dpr=Math.min(window.devicePixelRatio||1,1.25),W=window.innerWidth,H=window.innerHeight;
+  var labels=document.getElementById("hud").getBoundingClientRect().bottom+4,above=BRICK_Y0/ARENA_H;
+  var h=Math.max(1,Math.min(H,W*ARENA_H/ARENA_W,(H-labels)/(1-above))),w=h*ARENA_W/ARENA_H;
+  var top=Math.min(H-h,Math.max((H-h)/2,labels-h*above));
+  canvas.width=Math.max(1,Math.floor(w*dpr));canvas.height=Math.max(1,Math.floor(h*dpr));
+  canvas.style.width=w+"px";canvas.style.height=h+"px";canvas.style.left=(W-w)/2+"px";canvas.style.top=top+"px";
   if(gl)gl.viewport(0,0,canvas.width,canvas.height);
   particleScale=canvas.height/ARENA_H;
 }
@@ -577,8 +592,9 @@ function loop(now){
 }
 
 /* ---------- Input ---------- */
-canvas.addEventListener("pointermove",function(e){if(screen==="playing"){paddle.targetX=clamp(toWorldX(e.clientX),paddle.w/2,ARENA_W-paddle.w/2);}});
-canvas.addEventListener("pointerdown",function(e){ensureAudio();if(screen==="playing"||screen==="paused"){paddle.targetX=clamp(toWorldX(e.clientX),paddle.w/2,ARENA_W-paddle.w/2);}if(screen==="playing")launch();});
+/* The whole window steers, so a thumb can rest below the board. */
+window.addEventListener("pointermove",function(e){if(screen==="playing"){paddle.targetX=clamp(toWorldX(e.clientX),paddle.w/2,ARENA_W-paddle.w/2);}});
+window.addEventListener("pointerdown",function(e){if(e.target.closest&&e.target.closest("button"))return;ensureAudio();if(screen==="playing"||screen==="paused"){paddle.targetX=clamp(toWorldX(e.clientX),paddle.w/2,ARENA_W-paddle.w/2);}if(screen==="playing")launch();});
 window.addEventListener("keydown",function(e){
   keys[e.code]=true;keys[e.key]=true;ensureAudio();
   if(e.code==="Space"||e.key===" "){e.preventDefault();if(screen==="title"||screen==="gameover"||screen==="victory")startGame();else if(screen==="playing")launch();}
