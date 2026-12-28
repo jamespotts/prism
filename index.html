@@ -22,6 +22,14 @@ button:active{transform:translateY(1px)}
 #overlayTitle{margin:0;font-size:clamp(64px,13vw,128px);line-height:.95;letter-spacing:.14em;color:#fff3b0;text-shadow:0 0 18px #ff9d00,0 0 42px #ff3d81,0 0 80px #22d3ff,0 4px 0 #7a1d5e}
 #overlayText{margin:18px 0 26px;font-size:clamp(16px,2.4vw,22px);color:#cdeeff;text-shadow:0 0 14px rgba(60,190,255,.9);max-width:680px}
 #startBtn{pointer-events:auto;font-size:21px;padding:14px 38px;border-radius:999px;background:linear-gradient(180deg,#ffe98a,#ff7ab8 55%,#22c8ff);color:#08131f;font-weight:bold;text-shadow:none;box-shadow:0 0 30px rgba(255,180,60,.65),0 0 50px rgba(34,200,255,.45)}
+/* Narrow screens: smaller labels, and on an upright phone they sit under the buttons, above the bricks. */
+@media (max-width:760px){
+#hud{gap:6px}
+#hud span{padding:4px 9px;font-size:11px;letter-spacing:.04em}
+}
+@media (max-width:620px){
+#hud{top:54px;right:12px;justify-content:flex-end}
+}
 </style>
 </head>
 <body>

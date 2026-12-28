@@ -101,17 +101,21 @@ test('it fills any screen without scrolling, with every button on it', async ({ 
   }
 });
 
-for (const [name, width, height] of [['a phone held upright', 390, 844], ['a phone on its side', 844, 390], ['a tablet', 834, 1194]]) {
-  test(`no button covers the score, lives, level or combo on ${name}`, async ({ game }, info) => {
-    test.fixme(width < 500, 'known: on a phone held upright, Pause covers the lives and Pause and Mute cover the level'); // take this line out with the fix
+// With a long score and combo, which take the most room
+for (const [name, width, height] of [['a small phone', 320, 568], ['a phone', 390, 844], ['a large phone', 430, 932], ['a small phone on its side', 667, 375], ['a phone on its side', 844, 390], ['a tablet', 834, 1194]]) {
+  test(`score, lives, level and combo are clear of the buttons and the bricks on ${name}`, async ({ game }, info) => {
     await game.setViewportSize({ width, height });
     await at(game);
+    await game.evaluate(() => { window.combo = 125; window.PRISM.debug.setScore(123450); });
     await picture(game, info, name);
     expect(await game.evaluate(() => {
-      const list = [];
-      for (const b of document.querySelectorAll('#controls button')) for (const s of document.querySelectorAll('#hud span')) {
-        const q = b.getBoundingClientRect(), r = s.getBoundingClientRect();
-        if (q.left < r.right && r.left < q.right && q.top < r.bottom && r.top < q.bottom) list.push(`${b.id} covers ${s.id}`);
+      const list = [], hits = (q, r) => q.left < r.right && r.left < q.right && q.top < r.bottom && r.top < q.bottom;
+      const bricks = innerHeight * 110 / 640; // where the top row begins
+      for (const s of document.querySelectorAll('#hud span')) {
+        const r = s.getBoundingClientRect();
+        if (r.left < 0 || r.right > innerWidth) list.push(`${s.id} is off the screen`);
+        if (r.bottom > bricks) list.push(`${s.id} covers the bricks`);
+        for (const b of document.querySelectorAll('#controls button')) if (hits(b.getBoundingClientRect(), r)) list.push(`${b.id} covers ${s.id}`);
       }
       return list;
     })).toEqual([]);
